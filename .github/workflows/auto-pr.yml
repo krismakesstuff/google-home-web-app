@@ -1,0 +1,52 @@
+name: Auto-Create PR for Claude Branches
+
+on:
+  push:
+    branches:
+      - 'claude/**'
+
+jobs:
+  create-pr:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check if PR exists
+        id: check-pr
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          PR_EXISTS=$(gh pr list --head "${{ github.ref_name }}" --json number --jq length)
+          echo "exists=$PR_EXISTS" >> $GITHUB_OUTPUT
+
+      - name: Create Pull Request
+        if: steps.check-pr.outputs.exists == '0'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # Extract project name from branch (claude/project-name-XXXXX -> project-name)
+          BRANCH="${{ github.ref_name }}"
+          PROJECT_NAME=$(echo "$BRANCH" | sed 's|claude/||' | sed 's|-[A-Za-z0-9]*$||')
+
+          gh pr create \
+            --title "🚀 $PROJECT_NAME" \
+            --body "Auto-generated PR for branch \`${{ github.ref_name }}\`
+
+---
+
+## Review Checklist
+
+- [ ] PROJECT_PLAN.md exists and is well-structured
+- [ ] Scope is reasonable for an MVP
+- [ ] Tech stack is appropriate
+
+---
+
+_Created automatically by Claude Web_" \
+            --base main \
+            --head "${{ github.ref_name }}"
