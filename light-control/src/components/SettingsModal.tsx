@@ -1,65 +1,60 @@
-import { X, ExternalLink, Keyboard, Info } from 'lucide-react';
-import { GoogleLogin, GoogleOAuthProvider } from '@react-oauth/google';
+import { X, Keyboard, Info, Wifi, RefreshCw } from 'lucide-react';
 import { useAppStore } from '../store';
-import { getUserProfile, fetchDevices } from '../services/google';
+import { discoverDevices } from '../services/kasa';
+import { useState } from 'react';
 
 interface SettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
 }
 
-const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID || '';
-
 export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
   const {
     isDemo,
     setDemo,
-    user,
-    setUser,
-    setAccessToken,
     setLights,
     setRooms,
     setError,
     setLoading,
+    setConnected,
+    lights,
   } = useAppStore();
+
+  const [isDiscovering, setIsDiscovering] = useState(false);
 
   if (!isOpen) return null;
 
-  const handleGoogleSuccess = async (credentialResponse: { credential?: string }) => {
-    if (!credentialResponse.credential) return;
-
+  const handleConnectKasa = async () => {
+    setIsDiscovering(true);
     setLoading(true);
-    try {
-      // Note: In a real app, you'd exchange this for an access token via your backend
-      // For demo purposes, we'll just show the flow
-      const profile = await getUserProfile(credentialResponse.credential);
-      if (profile) {
-        setUser(profile);
-        setAccessToken(credentialResponse.credential);
+    setError(null);
 
-        // Try to fetch devices
-        try {
-          const { lights, rooms } = await fetchDevices(credentialResponse.credential);
-          setLights(lights);
-          setRooms(rooms);
-          setDemo(false);
-        } catch (e) {
-          setError(e instanceof Error ? e.message : 'Failed to fetch devices');
-        }
+    try {
+      const { lights: newLights, rooms: newRooms } = await discoverDevices();
+
+      if (newLights.length === 0) {
+        setError('No Kasa devices found. Make sure the backend is running and devices are on the network.');
+      } else {
+        setLights(newLights);
+        setRooms(newRooms);
+        setDemo(false);
+        setConnected(true);
       }
-    } catch {
-      setError('Failed to authenticate with Google');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed to discover devices. Is the backend running?');
     } finally {
+      setIsDiscovering(false);
       setLoading(false);
     }
   };
 
   const handleSwitchToDemo = () => {
     setDemo(true);
-    setUser(null);
-    setAccessToken(null);
+    setConnected(true);
     onClose();
   };
+
+  const kasaDeviceCount = !isDemo ? lights.length : 0;
 
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
@@ -96,46 +91,53 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
 
               <div
                 className={`p-4 rounded-lg border transition-colors ${
-                  !isDemo && user
+                  !isDemo
                     ? 'border-brand-500 bg-brand-500/10'
                     : 'border-gray-700'
                 }`}
               >
-                <p className="font-medium text-white">Google Smart Home</p>
+                <div className="flex items-center gap-2">
+                  <Wifi className="w-5 h-5 text-brand-500" />
+                  <p className="font-medium text-white">Kasa Local Control</p>
+                </div>
                 <p className="text-sm text-gray-400 mt-1 mb-3">
-                  Connect your Google account to control real devices
+                  Discover and control TP-Link Kasa devices on your network
                 </p>
 
-                {GOOGLE_CLIENT_ID ? (
-                  user ? (
-                    <div className="flex items-center gap-3 p-2 bg-gray-700/50 rounded-lg">
-                      <img
-                        src={user.picture}
-                        alt={user.name}
-                        className="w-10 h-10 rounded-full"
-                      />
-                      <div>
-                        <p className="text-white font-medium">{user.name}</p>
-                        <p className="text-sm text-gray-400">{user.email}</p>
-                      </div>
+                {!isDemo && kasaDeviceCount > 0 ? (
+                  <div className="space-y-3">
+                    <div className="p-3 bg-green-500/10 border border-green-500/20 rounded-lg">
+                      <p className="text-sm text-green-400">
+                        Connected to {kasaDeviceCount} device{kasaDeviceCount !== 1 ? 's' : ''}
+                      </p>
                     </div>
-                  ) : (
-                    <GoogleOAuthProvider clientId={GOOGLE_CLIENT_ID}>
-                      <GoogleLogin
-                        onSuccess={handleGoogleSuccess}
-                        onError={() => setError('Google login failed')}
-                        theme="filled_black"
-                        shape="rectangular"
-                        text="continue_with"
-                      />
-                    </GoogleOAuthProvider>
-                  )
-                ) : (
-                  <div className="p-3 bg-yellow-500/10 border border-yellow-500/20 rounded-lg">
-                    <p className="text-sm text-yellow-400">
-                      Google Client ID not configured. See setup instructions below.
-                    </p>
+                    <button
+                      onClick={handleConnectKasa}
+                      disabled={isDiscovering}
+                      className="flex items-center gap-2 px-4 py-2 bg-gray-700 hover:bg-gray-600 text-white rounded-lg transition-colors disabled:opacity-50"
+                    >
+                      <RefreshCw className={`w-4 h-4 ${isDiscovering ? 'animate-spin' : ''}`} />
+                      Refresh Devices
+                    </button>
                   </div>
+                ) : (
+                  <button
+                    onClick={handleConnectKasa}
+                    disabled={isDiscovering}
+                    className="w-full px-4 py-3 bg-brand-500 hover:bg-brand-600 text-white font-medium rounded-lg transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
+                  >
+                    {isDiscovering ? (
+                      <>
+                        <RefreshCw className="w-4 h-4 animate-spin" />
+                        Discovering...
+                      </>
+                    ) : (
+                      <>
+                        <Wifi className="w-4 h-4" />
+                        Connect to Kasa Devices
+                      </>
+                    )}
+                  </button>
                 )}
               </div>
             </div>
@@ -168,47 +170,26 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
           <section>
             <h3 className="text-lg font-medium text-white mb-3 flex items-center gap-2">
               <Info className="w-5 h-5" />
-              Google Smart Home Setup
+              Local Control Setup
             </h3>
 
             <div className="bg-gray-900/50 rounded-lg p-4 space-y-3 text-sm text-gray-400">
-              <p>To connect real devices:</p>
+              <p>To control your Kasa devices locally:</p>
               <ol className="list-decimal list-inside space-y-2">
+                <li>Make sure your Kasa devices are connected to the same network</li>
                 <li>
-                  Create a project at{' '}
-                  <a
-                    href="https://console.cloud.google.com/"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-brand-500 hover:underline inline-flex items-center gap-1"
-                  >
-                    Google Cloud Console
-                    <ExternalLink className="w-3 h-3" />
-                  </a>
-                </li>
-                <li>Enable the Smart Device Management API</li>
-                <li>
-                  Register at{' '}
-                  <a
-                    href="https://console.nest.google.com/device-access"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-brand-500 hover:underline inline-flex items-center gap-1"
-                  >
-                    Device Access Console
-                    <ExternalLink className="w-3 h-3" />
-                  </a>{' '}
-                  ($5 one-time fee)
-                </li>
-                <li>Create OAuth 2.0 credentials</li>
-                <li>
-                  Add to <code className="text-brand-400">.env</code>:
+                  Start the Python backend:
                   <pre className="mt-1 p-2 bg-gray-800 rounded text-xs overflow-x-auto">
-{`VITE_GOOGLE_CLIENT_ID=your-client-id
-VITE_GOOGLE_DEVICE_ACCESS_PROJECT_ID=your-project-id`}
+{`cd backend
+pip install -r requirements.txt
+python main.py`}
                   </pre>
                 </li>
+                <li>Click "Connect to Kasa Devices" above</li>
               </ol>
+              <p className="mt-3 text-gray-500">
+                Supports TP-Link Kasa smart plugs (HS103, HS105, etc.) and smart bulbs.
+              </p>
             </div>
           </section>
         </div>

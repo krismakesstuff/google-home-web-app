@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type { AppState, Light, Room, GoogleUser } from '../types';
 import { DEMO_LIGHTS, DEMO_ROOMS } from '../services/demo';
+import * as kasa from '../services/kasa';
 
 const STORAGE_KEY = 'light-control-state';
 
@@ -41,7 +42,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   // Light actions
   toggleLight: (id: string) => {
-    const { lights, accessToken, isDemo } = get();
+    const { lights, isDemo } = get();
     const light = lights.find((l) => l.id === id);
     if (!light || !light.isOnline) return;
 
@@ -54,16 +55,14 @@ export const useAppStore = create<AppState>((set, get) => ({
       ),
     });
 
-    // If not demo mode and we have a token, make API call
-    if (!isDemo && accessToken) {
-      import('../services/google').then(({ setLightOnOff }) => {
-        setLightOnOff(accessToken, id, newIsOn).catch(() => {
-          // Rollback on failure
-          set({
-            lights: get().lights.map((l) =>
-              l.id === id ? { ...l, isOn: !newIsOn } : l
-            ),
-          });
+    // If not demo mode, make Kasa API call
+    if (!isDemo) {
+      kasa.setDeviceState(id, newIsOn).catch(() => {
+        // Rollback on failure
+        set({
+          lights: get().lights.map((l) =>
+            l.id === id ? { ...l, isOn: !newIsOn } : l
+          ),
         });
       });
     }
@@ -72,7 +71,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   setBrightness: (id: string, brightness: number) => {
-    const { lights, accessToken, isDemo } = get();
+    const { lights, isDemo } = get();
     const light = lights.find((l) => l.id === id);
     if (!light || !light.isOnline || !light.supportsBrightness) return;
 
@@ -84,10 +83,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       ),
     });
 
-    if (!isDemo && accessToken) {
-      import('../services/google').then(({ setLightBrightness }) => {
-        setLightBrightness(accessToken, id, clampedBrightness);
-      });
+    if (!isDemo) {
+      kasa.setDeviceBrightness(id, clampedBrightness);
     }
 
     get().saveToStorage();
@@ -108,25 +105,25 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   setAllLights: (isOn: boolean) => {
-    const { lights, accessToken, isDemo } = get();
+    const { lights, isDemo } = get();
 
     set({
       lights: lights.map((l) => (l.isOnline ? { ...l, isOn } : l)),
     });
 
-    if (!isDemo && accessToken) {
-      import('../services/google').then(({ setLightOnOff }) => {
-        lights.filter((l) => l.isOnline).forEach((l) => {
-          setLightOnOff(accessToken, l.id, isOn);
-        });
-      });
+    if (!isDemo) {
+      if (isOn) {
+        kasa.allDevicesOn();
+      } else {
+        kasa.allDevicesOff();
+      }
     }
 
     get().saveToStorage();
   },
 
   setRoomLights: (roomId: string, isOn: boolean) => {
-    const { lights, rooms, accessToken, isDemo } = get();
+    const { lights, rooms, isDemo } = get();
     const room = rooms.find((r) => r.id === roomId);
     if (!room) return;
 
@@ -136,14 +133,22 @@ export const useAppStore = create<AppState>((set, get) => ({
       ),
     });
 
-    if (!isDemo && accessToken) {
-      import('../services/google').then(({ setLightOnOff }) => {
+    if (!isDemo) {
+      // For Kasa, if it's the "all" room, use the batch endpoint
+      if (roomId === 'all') {
+        if (isOn) {
+          kasa.allDevicesOn();
+        } else {
+          kasa.allDevicesOff();
+        }
+      } else {
+        // Otherwise toggle individual devices
         lights
           .filter((l) => room.lightIds.includes(l.id) && l.isOnline)
           .forEach((l) => {
-            setLightOnOff(accessToken, l.id, isOn);
+            kasa.setDeviceState(l.id, isOn);
           });
-      });
+      }
     }
 
     get().saveToStorage();
